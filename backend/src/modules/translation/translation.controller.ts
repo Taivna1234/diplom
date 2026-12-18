@@ -13,7 +13,7 @@ export class TranslationController {
       if (!text) {
         return res.status(400).json({ message: "Text is required" })
       }
-      const translated = await translationService.translate(text, targetLang)
+      const translated = await translationService.translate(text, targetLang, { allowAI: true })
       res.json({
         translatedText: translated
       })

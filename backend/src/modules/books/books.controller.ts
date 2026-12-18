@@ -2,6 +2,8 @@ import { Request, Response } from "express";
 import { BooksService } from "./books.service";
 import { TranslationService } from "../translation/translation.service";
 import { ActivityService } from "../activity/activity.service";
+import { PrismaClient } from "@prisma/client";
+const prisma = new PrismaClient();
 const translationService = new TranslationService();
 
 export class BooksController {
@@ -41,18 +43,20 @@ export class BooksController {
 
       const book = await BooksService.getBookById(id as string);
 
-      if (req.user && book.id) {
-      await ActivityService.track(req.user.userId, book.id, "SEARCH");
+      // Record the view for "trending" (activity needs the internal book id, not the Google id)
+      if (req.user) {
+        const rec = await prisma.book.findUnique({ where: { externalId: id as string }, select: { id: true } });
+        if (rec) await ActivityService.track(req.user.userId, rec.id, "SEARCH");
       }
 
       if (lang === "mn") {
 
         if (book.title) {
-          book.title = await translationService.translate(book.title, "mn");
+          book.title = await translationService.translate(book.title, "mn", { allowAI: true });
         }
 
         if (book.description) {
-          book.description = await translationService.translate(book.description, "mn");
+          book.description = await translationService.translate(book.description, "mn", { allowAI: true });
         }
 
       }
