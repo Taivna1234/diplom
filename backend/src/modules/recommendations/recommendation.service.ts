@@ -35,46 +35,54 @@ function dedupeRecommendationBooks<T extends BookWithAuthors>(books: T[]) {
 export class RecommendationService {
 
   static async getTrendingBooks() {
+    const WANT = 10
+    const DAY = 24 * 60 * 60 * 1000
 
-    const since = new Date()
-    since.setDate(since.getDate() - 7)
-
-    const activities = await prisma.userBookActivity.findMany({
-      where: {
-        createdAt: { gte: since }
+    // Score books by activity: this week first; if the week is too quiet,
+    // widen to 30 days, then to all time, so the section is never empty.
+    let scoreMap: Record<string, number> = {}
+    for (const days of [7, 30, null] as (number | null)[]) {
+      const activities = await prisma.userBookActivity.findMany({
+        where: days ? { createdAt: { gte: new Date(Date.now() - days * DAY) } } : {},
+        select: { bookId: true, actionType: true },
+      })
+      scoreMap = {}
+      for (const a of activities) {
+        const weight = ACTIVITY_WEIGHTS[a.actionType] ?? 1
+        scoreMap[a.bookId] = (scoreMap[a.bookId] || 0) + weight
       }
-    })
-
-    const scoreMap: Record<string, number> = {}
-
-    for (const a of activities) {
-
-      let weight = 1
-
-      if (a.actionType === ActivityType.AI_QUESTION) weight = 3
-      if (a.actionType === ActivityType.POST_LIKE) weight = 2
-
-      scoreMap[a.bookId] = (scoreMap[a.bookId] || 0) + weight
+      if (Object.keys(scoreMap).length >= 5) break
     }
 
-    const sorted = Object.entries(scoreMap)
+    const bookIds = Object.entries(scoreMap)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-
-    const bookIds = sorted.map(([bookId]) => bookId)
+      .slice(0, WANT)
+      .map(([bookId]) => bookId)
 
     const books = await prisma.book.findMany({
-      where: {
-        id: { in: bookIds }
-      },
-      include: {
-        authors: { include: { author: true } },
-      },
+      where: { id: { in: bookIds } },
+      include: { authors: { include: { author: true } } },
     })
-
     const bookMap = new Map(books.map(b => [b.id, b]))
-    const ordered = bookIds.map(id => bookMap.get(id)).filter(Boolean) as typeof books
-    return dedupeRecommendationBooks(ordered)
+    let ordered = bookIds.map(id => bookMap.get(id)).filter(Boolean) as typeof books
+
+    // Still short (little or no activity yet): fill with the best-rated books that
+    // have a cover, then the newest ones.
+    if (ordered.length < WANT) {
+      const fill = await prisma.book.findMany({
+        where: { id: { notIn: ordered.map(b => b.id) }, thumbnailUrl: { not: null } },
+        orderBy: [
+          { externalRatingCount: { sort: "desc", nulls: "last" } },
+          { externalRating: { sort: "desc", nulls: "last" } },
+          { createdAt: "desc" },
+        ],
+        take: WANT * 2,
+        include: { authors: { include: { author: true } } },
+      })
+      ordered = ordered.concat(fill)
+    }
+
+    return dedupeRecommendationBooks(ordered).slice(0, WANT)
   }
   static async getPersonalRecommendations(userId: string, numRecommendations = 10) {
 
