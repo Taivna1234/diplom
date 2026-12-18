@@ -20,6 +20,9 @@ import { errorHandler }     from "./middleware/errorHandler"
 
 const app = express()
 
+// Render sits behind one proxy: use the real client IP (rate limiter, logs)
+app.set("trust proxy", 1)
+
 // ── Security headers 
 app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" }, 
